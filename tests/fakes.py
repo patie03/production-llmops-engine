@@ -52,7 +52,7 @@ class InMemoryCache:
         self.lookups += 1
         q = await asyncio.to_thread(self._embed_sync, query_text)
         if not self.rows:
-            return CacheLookup(hit=False, embed_ms=0.4, search_ms=0.2)
+            return CacheLookup(hit=False, embed_ms=0.4, search_ms=0.2, path="none")
         best = max(self.rows, key=lambda r: float(np.dot(q, r["vec"])))
         distance = 1.0 - float(np.dot(q, best["vec"]))
         sim = distance_to_similarity(distance)

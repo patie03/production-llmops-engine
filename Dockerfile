@@ -21,6 +21,7 @@ ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 \
     PATH="/app/.venv/bin:$PATH" \
     EMBEDDING_CACHE_DIR=/models \
     HF_HUB_OFFLINE=1 \
+    OMP_NUM_THREADS=1 \
     PORT=8000
 
 # non-root user (audit Bug 4)

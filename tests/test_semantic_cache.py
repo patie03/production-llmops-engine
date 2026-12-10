@@ -103,3 +103,28 @@ def test_bypass_guard_blocks_dynamic_and_personal_queries(q, expected):
 
 def test_normalize_query_expands_abbreviations():
     assert normalize_query("Access to staging K8s env?") == "access to staging kubernetes environment"
+
+
+@pytest.mark.redis
+async def test_exact_repeat_uses_fast_path_without_embedding(semantic_cache):
+    """Latency fix: an exact (normalized) repeat is one Redis HMGET; no embedding, no ANN search."""
+    await semantic_cache.set(K8S_Q, K8S_A, tokens_used=420)
+    calls = {"n": 0}
+    real = semantic_cache.embedder.embed
+
+    def counting(text):
+        calls["n"] += 1
+        return real(text)
+
+    semantic_cache.embedder.embed = counting
+    semantic_cache._vec_cache.clear()
+    try:
+        r = await semantic_cache.lookup("how do I request access to the staging kubernetes cluster")
+        assert r.hit and r.path == "exact" and r.similarity == 1.0
+        assert calls["n"] == 0
+        # a paraphrase still needs one embedding... but only the first time
+        await semantic_cache.lookup(PARAPHRASE_Q)
+        await semantic_cache.lookup(PARAPHRASE_Q)
+        assert calls["n"] == 1
+    finally:
+        semantic_cache.embedder.embed = real

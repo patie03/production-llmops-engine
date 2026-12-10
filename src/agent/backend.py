@@ -105,8 +105,23 @@ class Agent:
                         "distance": None if lookup.distance is None else round(lookup.distance, 4),
                         "matched_query": lookup.matched_query,
                         "search_ms": round(lookup.search_ms, 2),
+                        "path": lookup.path,
+                        "embed_ms": round(lookup.embed_ms, 2),
+                        "exact_ms": round(lookup.exact_ms, 2),
+                        "embedding_reused": lookup.embedding_reused,
                     })
-                mark("Cache Check", t0, f"embed {lookup.embed_ms:.1f} ms + search {lookup.search_ms:.1f} ms")
+                # waterfall rows: exact-match lookup, then (if needed) embedding and vector search
+                off = (t0 - t_start) * 1000
+                steps.append(Step(name="Exact-Match Lookup", start_ms=round(off, 2),
+                                  duration_ms=round(lookup.exact_ms, 2),
+                                  detail="hit" if lookup.path == "exact" else "no exact repeat"))
+                if lookup.path != "exact":
+                    off += lookup.exact_ms
+                    steps.append(Step(name="Embedding", start_ms=round(off, 2), duration_ms=round(lookup.embed_ms, 2),
+                                      detail="reused from memory" if lookup.embedding_reused else "bge-small ONNX"))
+                    off += lookup.embed_ms
+                    steps.append(Step(name="Vector Search", start_ms=round(off, 2),
+                                      duration_ms=round(lookup.search_ms, 2), detail="Redis HNSW KNN-1"))
 
             if lookup and lookup.hit:
                 latency = (time.perf_counter() - t_start) * 1000

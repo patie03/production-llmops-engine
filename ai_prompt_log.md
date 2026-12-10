@@ -171,10 +171,33 @@ unreachable.
 +    return f"{self.host}/project/{self._project_id}/traces/{trace_id}"       # pure string
 ```
 
+### Bug 7 (found after deploying): cache hits took 434–800 ms in the cloud 🟠 high
+On Render's free plan (**0.1 vCPU**) the "Cache Check" span took **433 ms**, mostly the ONNX
+embedding. ONNX Runtime also started one thread per *host* core, and those threads competed for
+0.1 CPU. A cache that is barely faster than its own overhead doesn't meet the < 25 ms goal.
+
+Fix: a **two-tier lookup** plus thread pinning.
+```diff
++    # Tier 1: exact (normalized) repeat -> one HMGET, no embedding, no ANN search
++    row = await self.redis.hmget(self.key_for(query_text), [...])
++    if row and row[0] is not None:
++        return CacheLookup(hit=True, similarity=1.0, path="exact", ...)
++    # Tier 2: semantic match -> embedding (LRU-memoized per normalized text) + HNSW KNN
++    vec, embed_ms = await self._embed(query_text)      # 0 ms when the text was seen before
+-    self._model = TextEmbedding(model_name=model_name, cache_dir=cache_dir)
++    self._model = TextEmbedding(model_name=model_name, cache_dir=cache_dir, threads=1)
+# Dockerfile
++    OMP_NUM_THREADS=1
+```
+The UI waterfall now splits the cache check into **Exact-Match Lookup → Embedding → Vector
+Search**, so the cost of each part is visible. **Test:**
+`test_exact_repeat_uses_fast_path_without_embedding` (no embedding on exact repeats; a paraphrase
+is embedded only once).
+
 ---
 
 ## 4. Verification
-- `uv run pytest -v`: **24 passed, 1 skipped** (the cloud check runs with `LIVE_BASE_URL`). The
+- `uv run pytest -v`: **25 passed, 1 skipped** (the cloud check runs with `LIVE_BASE_URL`). The
   cache tests ran against the **real Redis Cloud** vector index.
 - Empirical threshold calibration across 3 embedding models (README §3). At 0.95 there are zero
   false positives (max unrelated similarity 0.67).

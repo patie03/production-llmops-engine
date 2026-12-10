@@ -19,6 +19,7 @@ import json
 import re
 import time
 import unicodedata
+from collections import OrderedDict
 from dataclasses import dataclass, field
 from functools import lru_cache
 from typing import Any, Optional, Protocol
@@ -109,7 +110,9 @@ class FastEmbedEmbedder:
         from fastembed import TextEmbedding
 
         self.model_name = model_name
-        self._model = TextEmbedding(model_name=model_name, cache_dir=cache_dir)
+        # threads=1: on small cloud instances (Render free = 0.1 CPU) onnxruntime would
+        # otherwise spawn one thread per *host* core and the threads fight each other.
+        self._model = TextEmbedding(model_name=model_name, cache_dir=cache_dir, threads=1)
         self.dim = int(self.embed("warm up").shape[0])
 
     def embed(self, text: str) -> np.ndarray:
@@ -138,6 +141,9 @@ class CacheLookup:
     matched_query: Optional[str] = None
     embed_ms: float = 0.0
     search_ms: float = 0.0
+    exact_ms: float = 0.0
+    path: str = "vector"  # "exact" (hash lookup, no embedding) | "vector" (KNN) | "none"
+    embedding_reused: bool = False
     extra: dict[str, Any] = field(default_factory=dict)
 
     def as_payload(self) -> dict:
@@ -170,6 +176,12 @@ class SemanticCache:
         self.key_prefix = key_prefix
         self.ttl_seconds = ttl_seconds
         self.tracer = tracer  # src.telemetry.tracing.Tracer (optional)
+        # small in-process LRU: normalized text -> vector (skips re-embedding repeats)
+        self._vec_cache: "OrderedDict[str, np.ndarray]" = OrderedDict()
+        self._vec_cache_max = 2048
+
+    def key_for(self, query_text: str) -> str:
+        return self.key_prefix + hashlib.sha256(normalize_query(query_text).encode()).hexdigest()[:24]
 
     # -- index ---------------------------------------------------------------
     async def ensure_index(self) -> None:
@@ -223,15 +235,37 @@ class SemanticCache:
             return vec
 
     async def _embed(self, text: str) -> tuple[np.ndarray, float]:
+        norm = normalize_query(text)
+        cached = self._vec_cache.get(norm)
+        if cached is not None:
+            self._vec_cache.move_to_end(norm)
+            return cached, 0.0
         t0 = time.perf_counter()
         # asyncio.to_thread COPIES contextvars, so the "Embedding Generation" span created in
         # the worker thread stays a child of "Semantic Cache Lookup".
         # loop.run_in_executor(None, ...) does NOT copy them -> orphaned span (audit Bug 2).
         vec = await asyncio.to_thread(self._embed_sync, text)
+        self._vec_cache[norm] = vec
+        if len(self._vec_cache) > self._vec_cache_max:
+            self._vec_cache.popitem(last=False)
         return vec, (time.perf_counter() - t0) * 1000
 
     # -- read ------------------------------------------------------------------
     async def lookup(self, query_text: str) -> CacheLookup:
+        # Tier 1: exact (normalized) repeat -> one HMGET, no embedding, no ANN search.
+        t0 = time.perf_counter()
+        row = await self.redis.hmget(self.key_for(query_text),
+                                     ["response", "tokens_used", "cost_usd", "latency_ms", "query"])
+        exact_ms = (time.perf_counter() - t0) * 1000
+        if row and row[0] is not None:
+            dec = [v.decode() if isinstance(v, bytes) else v for v in row]
+            return CacheLookup(hit=True, similarity=1.0, distance=0.0, response=dec[0],
+                               tokens_saved=int(float(dec[1] or 0)), cost_saved_usd=float(dec[2] or 0),
+                               original_latency_ms=float(dec[3] or 0), matched_query=dec[4],
+                               exact_ms=exact_ms, path="exact")
+
+        # Tier 2: semantic match -> embedding + HNSW KNN.
+        reused = normalize_query(query_text) in self._vec_cache
         vec, embed_ms = await self._embed(query_text)
         t0 = time.perf_counter()
         q = (
@@ -243,15 +277,16 @@ class SemanticCache:
         )
         res = await self.redis.ft(self.index_name).search(q, query_params={"vec": vec.tobytes()})
         search_ms = (time.perf_counter() - t0) * 1000
+        common = dict(embed_ms=embed_ms, search_ms=search_ms, exact_ms=exact_ms, embedding_reused=reused)
         if not res.docs:
-            return CacheLookup(hit=False, embed_ms=embed_ms, search_ms=search_ms)
+            return CacheLookup(hit=False, path="none", **common)
 
         doc = res.docs[0]
         distance = float(doc.distance)
         similarity = distance_to_similarity(distance)
         if not is_hit(distance, self.threshold):
             return CacheLookup(hit=False, similarity=similarity, distance=distance,
-                               matched_query=doc.query, embed_ms=embed_ms, search_ms=search_ms)
+                               matched_query=doc.query, path="vector", **common)
         return CacheLookup(
             hit=True,
             similarity=similarity,
@@ -261,8 +296,8 @@ class SemanticCache:
             cost_saved_usd=float(doc.cost_usd),
             original_latency_ms=float(doc.latency_ms),
             matched_query=doc.query,
-            embed_ms=embed_ms,
-            search_ms=search_ms,
+            path="vector",
+            **common,
         )
 
     async def get(self, query_text: str) -> Optional[dict]:
@@ -284,7 +319,7 @@ class SemanticCache:
     ) -> str:
         if vector is None:
             vector, _ = await self._embed(query_text)
-        key = self.key_prefix + hashlib.sha256(normalize_query(query_text).encode()).hexdigest()[:24]
+        key = self.key_for(query_text)
         mapping = {
             "query": query_text,
             "response": response_text,

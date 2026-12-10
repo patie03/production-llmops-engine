@@ -95,7 +95,7 @@ COCKPIT_HTML = r"""<!DOCTYPE html>
       <h2>How a request flows</h2>
       <ol class="muted" style="padding-left:18px;margin:0;font-size:13px">
         <li>Bypass guard: time words, personal data, or <b>Force Cache Bypass</b> skip the cache.</li>
-        <li>Local embedding (bge-small, 384-d) &rarr; Redis HNSW KNN search (COSINE).</li>
+        <li>Exact repeat? One Redis hash lookup, no AI math. Otherwise: local embedding (bge-small, 384-d) &rarr; Redis HNSW KNN search (COSINE).</li>
         <li>Hit if similarity &ge; <b id="thr">0.95</b> (distance &le; 0.05) &rarr; instant answer, $0.</li>
         <li>Miss &rarr; LLM + tools &rarr; answer stored in Redis for 24 h (unless a live tool was used).</li>
         <li>Every step is a span in the Langfuse trace.</li>
@@ -109,7 +109,7 @@ function store(k, v){ try{ if(v===undefined) return localStorage.getItem(k); loc
 let sid = store("llmops_sid"); if(!sid){ sid = "sess-" + Math.random().toString(36).slice(2, 10); store("llmops_sid", sid); }
 $("sid").textContent = sid;
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
-const colors = {"Bypass Guard":"#a78bfa","Cache Check":"#22c55e","LLM Call":"#f59e0b","LLM Call (final)":"#f59e0b",
+const colors = {"Bypass Guard":"#a78bfa","Cache Check":"#22c55e","Exact-Match Lookup":"#22c55e","Embedding":"#34d399","Vector Search":"#10b981","LLM Call":"#f59e0b","LLM Call (final)":"#f59e0b",
                 "Tool Dispatch":"#60a5fa","Cache Update":"#94a3b8"};
 
 async function refreshStats(){
