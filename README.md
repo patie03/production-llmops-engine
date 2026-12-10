@@ -157,6 +157,18 @@ draft had (see the audit).
 - Lowering the threshold to ~0.85 would catch those too while staying above every unrelated pair.
   That is a documented trade-off, not a default.
 
+**Measured on the live deployment** (Render free tier: 0.1 vCPU, 512 MB, Oregon; Redis Cloud):
+
+| Request | Path | Server latency | Cost |
+|---|---|---|---|
+| New question (miss) | LLM + tool + LLM | ~3,500–3,900 ms | ~$0.00013 |
+| Exact repeat | exact tier (1 HMGET) | **23 ms** | $0 |
+| Paraphrase, first time | embed + HNSW KNN | 118 ms (434 ms before the Bug 7 fix) | $0 |
+| Same paraphrase again | memoized embedding + KNN | **41 ms** | $0 |
+
+The first-time paraphrase cost is the CPU-bound embedding on a 0.1-vCPU instance. On the paid
+0.5-vCPU tier, or with a GPU/ONNX-optimized host, it drops accordingly.
+
 **Write path:** HSET with an embedding blob, then EXPIRE 24 h, in one transaction (MULTI/EXEC).
 
 **Bypass policy:**

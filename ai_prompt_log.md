@@ -201,6 +201,8 @@ is embedded only once).
   cache tests ran against the **real Redis Cloud** vector index.
 - Empirical threshold calibration across 3 embedding models (README §3). At 0.95 there are zero
   false positives (max unrelated similarity 0.67).
+- Live cloud run after the Bug 7 fix: exact repeat **23 ms**, repeated paraphrase **41 ms**,
+  first-time paraphrase **118 ms** (was 434–800 ms).
 - Manual run:
   - The A query **missed** (3.9 s, 540+83 tokens, $0.00013).
   - The paraphrase B **hit** (similarity **0.977**, $0).
