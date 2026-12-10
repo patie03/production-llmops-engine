@@ -1,0 +1,53 @@
+name: production-llmops-engine
+
+services:
+  api:
+    build: .
+    image: production-llmops-engine:latest
+    env_file: .env                     # secrets injected at runtime, never baked into the image
+    environment:
+      REDIS_URL: redis://redis:6379/0  # service name on the private network
+      PORT: "8000"
+    ports:
+      - "8000:8000"
+    depends_on:
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=4)"]
+      interval: 30s
+      timeout: 5s
+      start_period: 40s
+      retries: 3
+    networks: [frontend, backend]
+    restart: unless-stopped
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: ["no-new-privileges:true"]
+
+  redis:
+    image: redis/redis-stack-server:latest   # Redis + RediSearch (vector similarity)
+    command: ["redis-stack-server", "--appendonly", "yes", "--save", "60", "100"]
+    ports:
+      - "127.0.0.1:6379:6379"                # reachable from your laptop for pytest, never from outside
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    networks: [backend]
+    restart: unless-stopped
+
+  # Telemetry export: the Langfuse SDK inside `api` batches OpenTelemetry spans
+  # and ships them over HTTPS to Langfuse Cloud (LANGFUSE_HOST). It needs the
+  # `frontend` network for egress; Redis is only on `backend` and only
+  # published on 127.0.0.1, so nothing outside this machine can reach it.
+
+networks:
+  frontend: {}
+  backend: {}                                # Redis lives only here; the api bridges both networks
+
+volumes:
+  redis-data:

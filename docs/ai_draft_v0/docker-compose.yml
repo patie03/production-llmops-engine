@@ -1,0 +1,9 @@
+# AI DRAFT v0 - NOT USED. See ../../docker-compose.yml for the audited version.
+services:
+  api:
+    build: .
+    ports: ["8000:8000"]
+    depends_on: [redis]
+  redis:
+    image: redis/redis-stack-server:latest
+    ports: ["6379:6379"]

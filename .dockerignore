@@ -1,0 +1,16 @@
+# secrets and local state never go into the build context (audit Bug 4)
+.env
+.env.*
+!.env.example
+.venv
+__pycache__
+*.pyc
+.pytest_cache
+.git
+.github
+tests
+docs
+results
+*.md
+!README.md
+.DS_Store

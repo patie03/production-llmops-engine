@@ -1,0 +1,35 @@
+[project]
+name = "production-llmops-engine"
+version = "0.1.0"
+description = "Production LLMOps engine: Redis vector semantic cache, Langfuse tracing, FastAPI, Docker"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.167.0",
+    "fastembed>=0.9.1",
+    "httpx>=0.29.0",
+    "langfuse>=5.3.0",
+    "numpy>=2.4.6",
+    "openai>=3.66.0",
+    "pydantic>=2.14.4",
+    "pydantic-settings>=2.16.4",
+    "python-dotenv>=1.2.4",
+    "redis>=8.2.0",
+    "uvicorn>=0.56.0",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+    "pytest-asyncio>=1.5.0",
+]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+pythonpath = ["."]
+testpaths = ["tests"]
+markers = ["redis: needs a Redis with RediSearch (docker compose up -d redis, or Redis Cloud in .env)"]
